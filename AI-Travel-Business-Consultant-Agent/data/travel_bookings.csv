@@ -1,0 +1,5 @@
+booking_id,customer_name,package_id,package_name,travelers,travel_date,estimated_total_amount,status
+B001,Test Customer,P001,Araku Nature Tour,2,2026-12-15,9000.00,Approved
+B002,Rahul,P001,Araku Nature Tour,2,2026-12-20,9000.00,Approved
+B003,Approval Test,P001,Araku Nature Tour,1,2026-12-30,4500.00,Approved
+B004,Demo Customer,P001,Araku Nature Tour,2,2026-12-25,9000.00,Rejected
