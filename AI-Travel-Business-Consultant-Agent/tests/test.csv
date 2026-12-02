@@ -1,0 +1,13 @@
+//To test our AI agent's responses.
+//To check whether the answers contain the expected information.
+//To identify incorrect or missing answers.
+//To check whether the agent's tools are working properly.
+question,must_include
+Which tourist places are available in Andhra Pradesh?,Araku Valley
+Suggest a tour package from Rajahmundry to Araku Valley,Araku Nature Tour
+What are the attractions in Visakhapatnam?,RK Beach
+What is the estimated cost of the Araku Nature Tour?,4500
+Suggest a 3-day tour itinerary from Rajahmundry,Day 1
+Calculate profit for 20 travelers with total cost Rs. 65000 and selling price Rs. 4000 per person,15000
+What is the break-even price for 20 travelers with total cost Rs. 60000?,3000
+Suggest business improvements for a travel agency,Business Suggestions
