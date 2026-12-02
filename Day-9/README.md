@@ -87,20 +87,4 @@ The bot will start and receive Telegram messages.
 
 ## Workflow
 
-1. Customer sends a message through Telegram.
-2. Sales agent collects the order information.
-3. Supervisor manages the workflow.
-4. Bakery owner receives an approval request.
-5. After approval, an invoice is generated.
-6. Order details are saved in Google Sheets.
-7. Invoice is sent through Gmail.
-
-## Security
-
-- API keys and passwords are stored in environment variables.
-- Google service account credentials are kept private.
-- `.env` and `credentials.json` are excluded from GitHub using `.gitignore`.
-
-## Project Outcome
-
-Successfully developed an AI-powered bakery automation system that connects Telegram, multiple AI agents, Google Sheets, and Gmail to simplify bakery order management.
+1. Customer
