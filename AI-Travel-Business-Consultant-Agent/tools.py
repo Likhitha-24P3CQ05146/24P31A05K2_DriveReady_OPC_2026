@@ -20,12 +20,14 @@ BOOKINGS_FILE = DATA_DIR / "travel_bookings.csv"
 BOOKING_COLUMNS = [
     "booking_id",
     "customer_name",
+    "customer_email",
     "package_id",
     "package_name",
     "travelers",
     "travel_date",
     "estimated_total_amount",
-    "status"
+    "status",
+    "confirmation_email_sent"
 ]
 
 
@@ -69,6 +71,20 @@ def read_booking_records():
 
     if not BOOKINGS_FILE.exists():
 
+        with open(
+            BOOKINGS_FILE,
+            "w",
+            encoding="utf-8",
+            newline=""
+        ) as file:
+
+            writer = csv.DictWriter(
+                file,
+                fieldnames=BOOKING_COLUMNS
+            )
+
+            writer.writeheader()
+
         return BOOKING_COLUMNS.copy(), []
 
     with open(
@@ -82,14 +98,12 @@ def read_booking_records():
 
         original_headers = reader.fieldnames or []
 
-        # Clean CSV column headings
         fieldnames = [
             str(name).strip().replace("\ufeff", "")
             for name in original_headers
             if name is not None
         ]
 
-        # Check whether this is the correct booking CSV
         if "booking_id" not in fieldnames:
 
             raise ValueError(
@@ -101,7 +115,6 @@ def read_booking_records():
 
         for row in reader:
 
-            # Ignore extra values without column headings
             row.pop(None, None)
 
             clean_row = {}
@@ -116,31 +129,32 @@ def read_booking_records():
 
                     clean_row[clean_key] = value
 
-            # Keep expected booking fields
             booking = {
                 column: clean_row.get(column, "")
                 for column in BOOKING_COLUMNS
             }
 
-            # Preserve any additional existing columns
+            # Preserve additional existing columns
             for key, value in clean_row.items():
 
                 if key not in booking:
                     booking[key] = value
 
             if not booking["status"].strip():
-
                 booking["status"] = "Pending Approval"
+
+            if not booking["confirmation_email_sent"].strip():
+                booking["confirmation_email_sent"] = "No"
 
             bookings.append(booking)
 
-    # Preserve existing columns and add missing ones
+    # Preserve existing columns and add missing columns
     for column in BOOKING_COLUMNS:
 
         if column not in fieldnames:
             fieldnames.append(column)
 
-    # Save corrected records
+    # Save corrected records without deleting old bookings
     with open(
         BOOKINGS_FILE,
         "w",
@@ -158,6 +172,49 @@ def read_booking_records():
         writer.writerows(bookings)
 
     return fieldnames, bookings
+
+
+# =====================================
+# GET A BOOKING BY ID
+# =====================================
+
+def get_booking_by_id(booking_id):
+
+    fieldnames, bookings = read_booking_records()
+
+    return next(
+        (
+            booking for booking in bookings
+            if booking.get("booking_id", "").strip().lower()
+            == booking_id.strip().lower()
+        ),
+        None
+    )
+
+
+# =====================================
+# SAVE BOOKING RECORDS
+# =====================================
+
+def write_booking_records(fieldnames, bookings):
+
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    with open(
+        BOOKINGS_FILE,
+        "w",
+        encoding="utf-8",
+        newline=""
+    ) as file:
+
+        writer = csv.DictWriter(
+            file,
+            fieldnames=fieldnames,
+            extrasaction="ignore"
+        )
+
+        writer.writeheader()
+        writer.writerows(bookings)
 
 
 # =====================================
@@ -384,14 +441,22 @@ def search_travel_market(
 @tool
 def save_travel_booking(
     customer_name: str,
+    customer_email: str,
     package_id: str,
     travelers: int,
     travel_date: str
 ) -> str:
-    """Save a customer booking request after confirmation."""
+    """Save a customer booking request after customer confirmation."""
 
     if not customer_name.strip():
         return "Error: Customer name is required."
+
+    if (
+        not customer_email.strip()
+        or "@" not in customer_email
+        or "." not in customer_email.split("@")[-1]
+    ):
+        return "Error: Please enter a valid customer email."
 
     if travelers <= 0:
         return "Error: Number of travelers must be greater than zero."
@@ -407,7 +472,8 @@ def save_travel_booking(
     package = next(
         (
             p for p in packages
-            if p.get("package_id", "").lower() == package_id.lower()
+            if p.get("package_id", "").strip().lower()
+            == package_id.strip().lower()
         ),
         None
     )
@@ -451,37 +517,26 @@ def save_travel_booking(
     new_booking = {
         "booking_id": booking_id,
         "customer_name": customer_name.strip(),
-        "package_id": package_id,
+        "customer_email": customer_email.strip(),
+        "package_id": package["package_id"],
         "package_name": package["package_name"],
         "travelers": travelers,
-        "travel_date": travel_date,
+        "travel_date": travel_date.strip(),
         "estimated_total_amount": f"{total_amount:.2f}",
-        "status": "Pending Approval"
+        "status": "Pending Approval",
+        "confirmation_email_sent": "No"
     }
 
     existing_bookings.append(new_booking)
 
-    with open(
-        BOOKINGS_FILE,
-        "w",
-        encoding="utf-8",
-        newline=""
-    ) as file:
-
-        writer = csv.DictWriter(
-            file,
-            fieldnames=fieldnames,
-            extrasaction="ignore"
-        )
-
-        writer.writeheader()
-        writer.writerows(existing_bookings)
+    write_booking_records(fieldnames, existing_bookings)
 
     return f"""
 Booking request saved successfully!
 
 Booking ID: {booking_id}
 Customer: {customer_name}
+Email: {customer_email}
 Package: {package["package_name"]}
 Travelers: {travelers}
 Travel Date: {travel_date}
@@ -564,21 +619,7 @@ def update_booking_status(
 
     booking["status"] = decision.capitalize()
 
-    with open(
-        BOOKINGS_FILE,
-        "w",
-        encoding="utf-8",
-        newline=""
-    ) as file:
-
-        writer = csv.DictWriter(
-            file,
-            fieldnames=fieldnames,
-            extrasaction="ignore"
-        )
-
-        writer.writeheader()
-        writer.writerows(bookings)
+    write_booking_records(fieldnames, bookings)
 
     return (
         f"Booking {booking_id} successfully "
@@ -587,7 +628,7 @@ def update_booking_status(
 
 
 # =====================================
-# REGISTER ALL TOOLS
+# 10. REGISTER ALL TOOLS
 # =====================================
 
 travel_tools = [

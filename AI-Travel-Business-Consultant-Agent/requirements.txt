@@ -6,3 +6,6 @@ python-dotenv
 pydantic
 streamlit
 ddgs
+python-telegram-bot
+gspread
+google-auth

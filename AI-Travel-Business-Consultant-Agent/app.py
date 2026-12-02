@@ -5,7 +5,19 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from team import get_supervisor_response
-from tools import get_pending_bookings, update_booking_status
+
+from tools import (
+    get_pending_bookings,
+    update_booking_status,
+    read_booking_records,
+    write_booking_records
+)
+
+from integrations import (
+    sync_booking_to_sheet,
+    send_booking_confirmation_email
+)
+
 
 # --------------------------------------------------
 # LOAD ENVIRONMENT VARIABLES
@@ -14,6 +26,7 @@ from tools import get_pending_bookings, update_booking_status
 load_dotenv()
 
 OWNER_PASSWORD = os.getenv("OWNER_PASSWORD", "")
+
 
 # --------------------------------------------------
 # PAGE CONFIGURATION
@@ -24,6 +37,7 @@ st.set_page_config(
     page_icon="✈️",
     layout="wide"
 )
+
 
 # --------------------------------------------------
 # CUSTOM CSS
@@ -92,6 +106,7 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+
 # --------------------------------------------------
 # SESSION STATE
 # --------------------------------------------------
@@ -111,6 +126,7 @@ if "messages_customer" not in st.session_state:
 if "messages_owner" not in st.session_state:
     st.session_state.messages_owner = []
 
+
 # --------------------------------------------------
 # HEADER
 # --------------------------------------------------
@@ -129,6 +145,7 @@ def show_header():
 
     st.divider()
 
+
 # --------------------------------------------------
 # LOGOUT
 # --------------------------------------------------
@@ -140,6 +157,7 @@ def logout():
     st.session_state.owner_login = False
 
     st.rerun()
+
 
 # --------------------------------------------------
 # CHAT FUNCTION
@@ -179,6 +197,7 @@ def show_chat(role):
             with st.spinner("Thinking..."):
 
                 try:
+
                     response = get_supervisor_response(user_input)
 
                     if not isinstance(response, str):
@@ -187,6 +206,7 @@ def show_chat(role):
                     st.markdown(response)
 
                 except Exception as e:
+
                     response = f"Sorry, something went wrong: {e}"
                     st.error(response)
 
@@ -196,6 +216,7 @@ def show_chat(role):
         })
 
         st.rerun()
+
 
 # --------------------------------------------------
 # GET PENDING BOOKINGS
@@ -234,6 +255,7 @@ def get_bookings():
         elif isinstance(result, str):
 
             try:
+
                 parsed = ast.literal_eval(result)
 
                 if isinstance(parsed, dict):
@@ -256,6 +278,7 @@ def get_bookings():
                         continue
 
                     try:
+
                         parsed = ast.literal_eval(line)
 
                         if isinstance(parsed, dict):
@@ -271,6 +294,98 @@ def get_bookings():
         st.error(f"Could not load bookings: {e}")
 
         return []
+
+
+# --------------------------------------------------
+# APPROVE BOOKING AND RUN INTEGRATIONS
+# --------------------------------------------------
+
+def process_approved_booking(booking_id):
+
+    # Update booking status
+    result = update_booking_status.invoke({
+        "booking_id": booking_id,
+        "decision": "Approved"
+    })
+
+    # Read the latest booking records
+    fieldnames, bookings = read_booking_records()
+
+    booking = next(
+        (
+            item for item in bookings
+            if item.get("booking_id") == booking_id
+        ),
+        None
+    )
+
+    if booking is None:
+        return str(result)
+
+    # Stop if booking was rejected or not approved
+    if booking.get("status") != "Approved":
+        return str(result)
+
+    messages = [str(result)]
+
+    # ----------------------------------------------
+    # GOOGLE SHEETS SYNCHRONIZATION
+    # ----------------------------------------------
+
+    try:
+
+        sync_result = sync_booking_to_sheet(booking)
+
+        messages.append(
+            "Google Sheets: Successfully synchronized."
+        )
+
+    except Exception as e:
+
+        messages.append(
+            f"Google Sheets synchronization failed: {e}"
+        )
+
+    # ----------------------------------------------
+    # GMAIL CONFIRMATION
+    # ----------------------------------------------
+
+    if booking.get("confirmation_email_sent") == "Yes":
+
+        messages.append(
+            "Gmail: Confirmation email was already sent."
+        )
+
+    else:
+
+        try:
+
+            email_sent = send_booking_confirmation_email(booking)
+
+            if email_sent:
+
+                booking["confirmation_email_sent"] = "Yes"
+
+                write_booking_records(fieldnames, bookings)
+
+                messages.append(
+                    "Gmail: Customer confirmation email sent successfully."
+                )
+
+            else:
+
+                messages.append(
+                    "Gmail: Confirmation email was not sent."
+                )
+
+        except Exception as e:
+
+            messages.append(
+                f"Gmail confirmation failed: {e}"
+            )
+
+    return "\n\n".join(messages)
+
 
 # --------------------------------------------------
 # CUSTOMER PORTAL
@@ -309,6 +424,7 @@ def customer_portal():
     if st.sidebar.button("Logout"):
         logout()
 
+
 # --------------------------------------------------
 # OWNER DASHBOARD
 # --------------------------------------------------
@@ -345,6 +461,7 @@ def owner_dashboard():
         "or manage customer booking requests."
     )
 
+
 # --------------------------------------------------
 # OWNER BOOKING MANAGEMENT
 # --------------------------------------------------
@@ -380,16 +497,22 @@ def show_pending_bookings():
                 col1, col2 = st.columns(2)
 
                 with col1:
+
                     st.write(f"**Customer:** {customer_name}")
                     st.write(f"**Package:** {package_name}")
                     st.write(f"**Travelers:** {travelers}")
 
                 with col2:
+
                     st.write(f"**Travel Date:** {travel_date}")
                     st.write(f"**Estimated Amount:** ₹{amount}")
                     st.write(f"**Status:** {status}")
 
                 col_approve, col_reject = st.columns(2)
+
+                # ----------------------------------
+                # APPROVE BOOKING
+                # ----------------------------------
 
                 with col_approve:
 
@@ -400,12 +523,11 @@ def show_pending_bookings():
 
                         try:
 
-                            result = update_booking_status.invoke({
-                                "booking_id": booking_id,
-                                "decision": "Approved"
-                            })
+                            result = process_approved_booking(
+                                booking_id
+                            )
 
-                            st.success(str(result))
+                            st.success(result)
 
                             st.rerun()
 
@@ -414,6 +536,10 @@ def show_pending_bookings():
                             st.error(
                                 f"Could not approve booking: {e}"
                             )
+
+                # ----------------------------------
+                # REJECT BOOKING
+                # ----------------------------------
 
                 with col_reject:
 
@@ -442,6 +568,7 @@ def show_pending_bookings():
     else:
 
         st.info("No pending booking requests.")
+
 
 # --------------------------------------------------
 # OWNER PORTAL
@@ -476,6 +603,7 @@ def owner_portal():
     elif selected_page == "View Pending Bookings":
 
         show_pending_bookings()
+
 
 # --------------------------------------------------
 # MAIN APPLICATION
@@ -577,11 +705,13 @@ if st.session_state.user_role is None:
 
             st.rerun()
 
+
 # STEP 3: CUSTOMER PORTAL
 
 elif st.session_state.user_role == "Customer":
 
     customer_portal()
+
 
 # STEP 4: OWNER PORTAL
 
