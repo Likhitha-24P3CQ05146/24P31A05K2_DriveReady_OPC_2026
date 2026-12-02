@@ -36,8 +36,6 @@ Day-9/
 ├── tools.py
 ├── team.py
 ├── requirements.txt
-├── .env
-├── credentials.json
 └── .gitignore
 ```
 
@@ -46,7 +44,7 @@ Day-9/
 1. Clone the repository:
 
 ```bash
-git clone YOUR_REPOSITORY_URL
+git clone https://github.com/Likhitha-24P3CQ05146/24P31A05K2_DriveReady_OPC_2026.git
 ```
 
 2. Navigate to the project folder:
