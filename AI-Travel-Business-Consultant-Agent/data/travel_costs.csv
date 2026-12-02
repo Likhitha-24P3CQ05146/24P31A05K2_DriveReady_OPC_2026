@@ -1,8 +1,0 @@
-cost_id,cost_type,description,estimated_cost
-C001,Transport,AC bus per day,18000
-C002,Hotel,3-star hotel room per night,2500
-C003,Food,Meals per person per day,500
-C004,Guide,Local guide per day,1500
-C005,Activities,Tourist activities per person,500
-C006,Insurance,Travel insurance per person,100
-C007,Other,Miscellaneous expenses per person,200Get-ChildItem .\data

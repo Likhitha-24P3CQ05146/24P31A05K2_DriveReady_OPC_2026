@@ -1,9 +1,0 @@
-package_id,package_name,starting_city,destination,duration_days,travel_type,estimated_cost_per_person
-P001,Araku Nature Tour,Rajahmundry,Araku Valley,3,Nature,4500
-P002,Godavari River Tour,Rajahmundry,Konaseema,2,Cultural,3000
-P003,City Heritage Tour,Rajahmundry,Vijayawada,3,Heritage,5500
-P004,Beach Holiday,Rajahmundry,Visakhapatnam,3,Beach,6000
-P005,Forest Adventure,Rajahmundry,Maredumilli,2,Adventure,3500
-P006,Temple Tour,Rajahmundry,Tirupati,3,Pilgrimage,5000
-P007,Kerala Hill Tour,Hyderabad,Munnar,4,Nature,8500
-P008,Goa Holiday,Hyderabad,Goa,4,Beach,9000
