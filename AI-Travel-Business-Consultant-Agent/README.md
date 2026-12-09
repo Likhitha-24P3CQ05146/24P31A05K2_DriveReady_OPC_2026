@@ -84,22 +84,35 @@ The agent uses Groq-powered LLM capabilities, LangChain, and LangGraph to unders
 AI-Travel-Business-Consultant-Agent/
 │
 ├── app.py
+├── telegram_bot.py
+├── team.py
+├── agents.py
 ├── tools.py
+├── integrations.py
 ├── graph.py
 ├── requirements.txt
 ├── README.md
 ├── .env
 ├── .gitignore
+├── data/
+│   ├── travel_destinations.csv
+│   ├── tour_packages.csv
+│   ├── travel_costs.csv
+│   └── travel_bookings.csv
 └── .venv/
 ```
 
 ### File Description
 
-- **app.py** – Creates the Streamlit user interface and handles user conversations.
-- **tools.py** – Contains travel market research and financial calculation tools.
-- **graph.py** – Configures the Groq model, agent instructions, and LangGraph-based agent.
+- **app.py** – Creates the Streamlit Customer & Owner Portal interface and handles conversations and booking approvals.
+- **telegram_bot.py** – Runs the Telegram bot for customer AI chat, `/book` booking requests, and owner approval buttons.
+- **team.py** – LangGraph supervisor workflow routing queries to Travel, Finance, Marketing, or Booking agents.
+- **agents.py** – Defines the specialized Travel, Finance, Marketing, and Booking agents.
+- **tools.py** – Contains destination, package, cost, market research, finance, and booking tools.
+- **integrations.py** – Syncs approved bookings to Google Sheets and sends confirmation emails via Gmail.
+- **graph.py** – Configures the shared Groq LLM instance.
 - **requirements.txt** – Contains the Python packages required for the project.
-- **.env** – Stores API credentials securely on the local machine.
+- **.env** – Stores API credentials and bot/integration settings securely on the local machine.
 - **.gitignore** – Prevents sensitive and unnecessary files from being uploaded to GitHub.
 - **README.md** – Provides project documentation.
 
@@ -135,31 +148,56 @@ Activate it on Windows PowerShell:
 pip install -r requirements.txt
 ```
 
-### Step 4: Configure API Key
+### Step 4: Configure Environment Variables
 
-Create a `.env` file in the project root directory.
-
-Add your Groq API key:
+Create a `.env` file in the project root directory with your keys and settings:
 
 ```env
 GROQ_API_KEY=your_groq_api_key
+OWNER_PASSWORD=your_owner_portal_password
+
+# Telegram Bot
+TRAVEL_TELEGRAM_BOT_TOKEN=your_telegram_bot_token
+TRAVEL_OWNER_CHAT_ID=your_telegram_numeric_chat_id
+
+# Google Sheets & Gmail (optional for booking approval integrations)
+TRAVEL_GOOGLE_SHEET_ID=your_google_sheet_id
+TRAVEL_GOOGLE_CREDENTIALS=credentials.json
+TRAVEL_GMAIL_ADDRESS=your_gmail_address
+TRAVEL_GMAIL_APP_PASSWORD=your_gmail_app_password
+TRAVEL_OWNER_EMAIL=owner_email_for_cc
 ```
 
-Replace the placeholder with your actual API key.
+**Important:** Never upload your `.env` file or `credentials.json` publicly.
 
-**Important:** Never upload your `.env` file or share your API key publicly.
+### Step 5: Run in Streamlit
 
-### Step 5: Run the Application
-
-```bash
-streamlit run app.py
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-The application will open in your browser, usually at:
+The web app will open in your browser, usually at:
 
 ```text
 http://localhost:8501
 ```
+
+### Step 6: Run the Telegram Bot
+
+In a separate terminal (with `.venv` activated or using `.venv\Scripts\python.exe`):
+
+```powershell
+.\.venv\Scripts\python.exe telegram_bot.py
+```
+
+Available Telegram commands:
+- `/start` – Welcome message and command overview
+- `/packages` – List available tour packages and prices
+- `/destinations` – List tourist destinations and attractions
+- `/book` – Guided step-by-step booking request
+- `/pending` – View pending bookings with Approve/Reject buttons (Owner only)
+- `/cancel` – Cancel an active booking flow
+- Free-text messages – Chat directly with the AI Travel Business Consultant
 
 ## 💬 7. Example User Queries
 

@@ -134,7 +134,6 @@ def read_booking_records():
                 for column in BOOKING_COLUMNS
             }
 
-            # Preserve additional existing columns
             for key, value in clean_row.items():
 
                 if key not in booking:
@@ -148,13 +147,11 @@ def read_booking_records():
 
             bookings.append(booking)
 
-    # Preserve existing columns and add missing columns
     for column in BOOKING_COLUMNS:
 
         if column not in fieldnames:
             fieldnames.append(column)
 
-    # Save corrected records without deleting old bookings
     with open(
         BOOKINGS_FILE,
         "w",
@@ -290,7 +287,203 @@ def get_travel_costs(keyword: str = "") -> str:
 
 
 # =====================================
-# 4. CALCULATE TOUR PACKAGE PROFIT
+# 4. CUSTOM TRIP COST CALCULATOR
+# =====================================
+
+@tool
+def calculate_custom_trip_cost(
+    travelers: int,
+    days: int,
+    nights: int,
+    transport_type: str,
+    accommodation_type: str,
+    meal_plan: str
+) -> str:
+    """
+    Calculate a custom trip estimate using available CSV rates.
+
+    Missing transport, accommodation or meal rates are
+    reported instead of being invented.
+    """
+
+    if travelers <= 0 or days <= 0 or nights < 0:
+        return "Error: Enter valid travelers, days and nights."
+
+    if nights > days:
+        return "Error: Nights cannot be greater than days."
+
+    preferences = {
+        "transport": transport_type.strip().lower(),
+        "hotel": accommodation_type.strip().lower(),
+        "meal": meal_plan.strip().lower()
+    }
+
+    if not all(preferences.values()):
+        return "Error: All travel preferences are required."
+
+    rows = read_travel_data("travel_costs.csv")
+
+    if rows is None:
+        return "Error: Travel cost dataset not found."
+
+    def find_rate(cost_type, requested_words):
+
+        for row in rows:
+
+            row_type = row.get("cost_type", "").strip().lower()
+            description = row.get("description", "").strip().lower()
+
+            if row_type != cost_type:
+                continue
+
+            if all(word in description for word in requested_words):
+
+                try:
+                    rate = float(row.get("estimated_cost", ""))
+
+                    if rate >= 0:
+                        return rate, description
+
+                except (ValueError, TypeError):
+                    continue
+
+        return None, None
+
+    breakdown = []
+    missing = []
+    total = 0.0
+
+    # Transport
+    transport_words = [
+        word for word in preferences["transport"].split()
+        if word not in ["travel", "transport"]
+    ]
+
+    transport_rate, transport_description = find_rate(
+        "transport",
+        transport_words
+    )
+
+    if transport_rate is not None:
+
+        transport_total = transport_rate * days
+        total += transport_total
+
+        breakdown.append(
+            f"Transport ({transport_description}): "
+            f"Rs. {transport_total:,.2f}"
+        )
+
+    else:
+
+        missing.append(
+            f"Transport rate for {transport_type}"
+        )
+
+    # Accommodation
+    hotel_words = [
+        word for word in preferences["hotel"].split()
+        if word not in ["hotel", "accommodation"]
+    ]
+
+    hotel_rate, hotel_description = find_rate(
+        "hotel",
+        hotel_words
+    )
+
+    if hotel_rate is not None:
+
+        hotel_total = hotel_rate * nights
+        total += hotel_total
+
+        breakdown.append(
+            f"Accommodation ({hotel_description}): "
+            f"Rs. {hotel_total:,.2f}"
+        )
+
+    else:
+
+        missing.append(
+            f"Accommodation rate for {accommodation_type}"
+        )
+
+    # Meals
+    meal_words = [
+        word for word in preferences["meal"].split()
+        if word not in ["meal", "meals", "plan"]
+    ]
+
+    meal_rate, meal_description = find_rate(
+        "food",
+        meal_words
+    )
+
+    if meal_rate is not None:
+
+        meal_total = meal_rate * travelers * days
+        total += meal_total
+
+        breakdown.append(
+            f"Food ({meal_description}): "
+            f"Rs. {meal_total:,.2f}"
+        )
+
+    else:
+
+        missing.append(
+            f"Meal rate for {meal_plan}"
+        )
+
+    # Final report
+    report = "CUSTOM TRIP COST ESTIMATE\n\n"
+
+    report += f"Travelers: {travelers}\n"
+    report += f"Trip Duration: {days} days / {nights} nights\n"
+    report += f"Transport: {transport_type}\n"
+    report += f"Accommodation: {accommodation_type}\n"
+    report += f"Meal Plan: {meal_plan}\n\n"
+
+    report += "AVAILABLE COST DETAILS:\n"
+
+    if breakdown:
+
+        report += "\n".join(breakdown)
+        report += f"\nAvailable subtotal: Rs. {total:,.2f}\n"
+
+    else:
+
+        report += "No matching cost rates found.\n"
+
+    if missing:
+
+        report += "\nMISSING COST INFORMATION:\n"
+
+        for item in missing:
+            report += f"- {item}\n"
+
+        report += (
+            "\nA reliable final trip total cannot be calculated "
+            "until all required rates are available."
+        )
+
+    else:
+
+        report += (
+            f"\nEstimated Total Cost: Rs. {total:,.2f}"
+            f"\nEstimated Cost Per Person: "
+            f"Rs. {total / travelers:,.2f}"
+        )
+
+    report += (
+        "\n\nNote: This estimate uses only matching rates "
+        "from the travel_costs.csv dataset."
+    )
+
+    return report
+
+
+# =====================================
+# 5. CALCULATE TOUR PACKAGE PROFIT
 # =====================================
 
 @tool
@@ -362,7 +555,7 @@ Status: {status}
 
 
 # =====================================
-# 5. CALCULATE BREAK-EVEN PRICE
+# 6. CALCULATE BREAK-EVEN PRICE
 # =====================================
 
 @tool
@@ -384,7 +577,7 @@ def calculate_break_even_price(
 
 
 # =====================================
-# 6. SEARCH TRAVEL MARKET
+# 7. SEARCH TRAVEL MARKET
 # =====================================
 
 @tool
@@ -435,7 +628,7 @@ def search_travel_market(
 
 
 # =====================================
-# 7. SAVE CUSTOMER TRAVEL BOOKING
+# 8. SAVE CUSTOMER TRAVEL BOOKING
 # =====================================
 
 @tool
@@ -495,7 +688,6 @@ def save_travel_booking(
 
     fieldnames, existing_bookings = read_booking_records()
 
-    # Find the next booking ID
     booking_numbers = []
 
     for booking in existing_bookings:
@@ -549,7 +741,7 @@ Waiting for travel agency owner approval.
 
 
 # =====================================
-# 8. VIEW PENDING TRAVEL BOOKINGS
+# 9. VIEW PENDING TRAVEL BOOKINGS
 # =====================================
 
 @tool
@@ -576,7 +768,7 @@ def get_pending_bookings() -> str:
 
 
 # =====================================
-# 9. APPROVE OR REJECT BOOKING
+# 10. APPROVE OR REJECT BOOKING
 # =====================================
 
 @tool
@@ -628,22 +820,18 @@ def update_booking_status(
 
 
 # =====================================
-# 10. REGISTER ALL TOOLS
+# 11. REGISTER ALL TOOLS
 # =====================================
 
 travel_tools = [
-
     get_travel_destinations,
     get_tour_packages,
     get_travel_costs,
-
+    calculate_custom_trip_cost,
     calculate_tour_profit,
     calculate_break_even_price,
-
     search_travel_market,
-
     save_travel_booking,
     get_pending_bookings,
     update_booking_status
-
 ]

@@ -6,6 +6,7 @@
 
 import os
 import re
+import asyncio
 import logging
 from datetime import datetime
 
@@ -27,17 +28,15 @@ from telegram.ext import (
     filters
 )
 
+from team import get_supervisor_response
 from tools import (
     save_travel_booking,
     update_booking_status,
     read_booking_records,
-    write_booking_records
+    read_travel_data
 )
 
-from integrations import (
-    sync_booking_to_sheet,
-    send_booking_confirmation_email
-)
+from integrations import process_approved_booking
 
 
 # ==========================================
@@ -84,9 +83,116 @@ async def start(
 
     await update.message.reply_text(
         "Welcome to AI Travel Business Consultant!\n\n"
-        "I can help you submit a travel booking request.\n\n"
-        "Use /book to start a new booking."
+        "You can ask me any question about destinations, tour packages, "
+        "trip cost estimates, or travel business advice.\n\n"
+        "Commands:\n"
+        "/packages - View available tour packages\n"
+        "/destinations - View available destinations\n"
+        "/book - Start a guided travel booking request\n"
+        "/cancel - Cancel the current booking\n"
+        "/help - Show help"
     )
+
+
+async def help_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+
+    help_text = (
+        "AI Travel Business Consultant Bot\n\n"
+        "Customer commands:\n"
+        "/packages - List tour packages and prices\n"
+        "/destinations - List tourist destinations\n"
+        "/book - Submit a new booking request\n"
+        "/cancel - Cancel booking steps\n\n"
+        "Or simply send a message to chat with the AI consultant!"
+    )
+
+    if update.effective_user and update.effective_user.id == OWNER_CHAT_ID:
+        help_text += "\n\nOwner command:\n/pending - Review pending booking requests"
+
+    await update.message.reply_text(help_text)
+
+
+async def list_packages(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+
+    packages = read_travel_data("tour_packages.csv")
+    if not packages:
+        await update.message.reply_text("No tour packages are currently available.")
+        return
+
+    lines = ["AVAILABLE TOUR PACKAGES\n"]
+    for pkg in packages:
+        lines.append(
+            f"{pkg.get('package_id')} - {pkg.get('package_name')} | "
+            f"{pkg.get('starting_city')} to {pkg.get('destination')} | "
+            f"{pkg.get('duration_days')} days | Rs. {pkg.get('estimated_cost_per_person')}/person"
+        )
+
+    await update.message.reply_text("\n".join(lines))
+
+
+async def list_destinations(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+
+    destinations = read_travel_data("travel_destinations.csv")
+    if not destinations:
+        await update.message.reply_text("No destinations are currently available.")
+        return
+
+    lines = ["AVAILABLE DESTINATIONS\n"]
+    for dest in destinations:
+        lines.append(
+            f"- {dest.get('destination')} ({dest.get('state')}): "
+            f"{dest.get('attractions')} [Best: {dest.get('best_season')}]"
+        )
+
+    await update.message.reply_text("\n".join(lines))
+
+
+async def list_pending_owner(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+
+    if not update.effective_user or update.effective_user.id != OWNER_CHAT_ID:
+        await update.message.reply_text("Only the agency owner can view pending bookings.")
+        return
+
+    _, bookings = read_booking_records()
+    pending = [
+        b for b in bookings
+        if b.get("status", "").strip().lower() in ["booking request", "pending approval"]
+    ]
+
+    if not pending:
+        await update.message.reply_text("No pending booking requests found.")
+        return
+
+    for booking in pending:
+        booking_id = booking.get("booking_id", "")
+        keyboard = [
+            [
+                InlineKeyboardButton("Approve", callback_data=f"approve:{booking_id}"),
+                InlineKeyboardButton("Reject", callback_data=f"reject:{booking_id}")
+            ]
+        ]
+        await update.message.reply_text(
+            f"PENDING BOOKING: {booking_id}\n"
+            f"Customer: {booking.get('customer_name')}\n"
+            f"Email: {booking.get('customer_email')}\n"
+            f"Package: {booking.get('package_id')} - {booking.get('package_name')}\n"
+            f"Travelers: {booking.get('travelers')}\n"
+            f"Travel Date: {booking.get('travel_date')}\n"
+            f"Estimated Amount: Rs. {booking.get('estimated_total_amount')}",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
 
 
 # ==========================================
@@ -156,11 +262,19 @@ async def get_email(
 
     context.user_data["customer_email"] = email
 
-    await update.message.reply_text(
-        "Enter your travel package ID.\n\n"
-        "Example: P001\n\n"
-        "Use /cancel to stop booking."
+    packages = read_travel_data("tour_packages.csv") or []
+    package_lines = "\n".join(
+        f"- {p.get('package_id')}: {p.get('package_name')} "
+        f"({p.get('duration_days')} days, Rs. {p.get('estimated_cost_per_person')}/person)"
+        for p in packages
     )
+
+    prompt_text = "Enter your travel package ID (Example: P001).\n"
+    if package_lines:
+        prompt_text += f"\nAvailable packages:\n{package_lines}\n"
+    prompt_text += "\nUse /cancel to stop booking."
+
+    await update.message.reply_text(prompt_text)
 
     return PACKAGE
 
@@ -175,10 +289,26 @@ async def get_package(
 ):
 
     package_id = update.message.text.strip().upper()
+    packages = read_travel_data("tour_packages.csv") or []
+    matched = next(
+        (
+            p for p in packages
+            if p.get("package_id", "").strip().upper() == package_id
+        ),
+        None
+    )
 
-    context.user_data["package_id"] = package_id
+    if matched is None:
+        await update.message.reply_text(
+            f"Package ID '{package_id}' was not found. "
+            "Please enter a valid Package ID (e.g., P001) or use /cancel."
+        )
+        return PACKAGE
+
+    context.user_data["package_id"] = matched["package_id"]
 
     await update.message.reply_text(
+        f"Selected: {matched['package_name']} (Rs. {matched['estimated_cost_per_person']}/person)\n\n"
         "How many travelers are going?"
     )
 
@@ -368,8 +498,6 @@ async def owner_decision(
 
     query = update.callback_query
 
-    await query.answer()
-
     # Only the configured owner can make decisions
     if query.from_user.id != OWNER_CHAT_ID:
 
@@ -379,6 +507,8 @@ async def owner_decision(
         )
 
         return
+
+    await query.answer()
 
     action, booking_id = query.data.split(":", 1)
 
@@ -404,8 +534,17 @@ async def owner_decision(
 
         return
 
+    result_text = str(result)
+    if (
+        result_text.startswith("This booking has already been processed")
+        or result_text.startswith("Booking ID not found")
+        or result_text.startswith("Error:")
+    ):
+        await query.edit_message_text(result_text)
+        return
+
     # Read the latest booking record
-    fieldnames, bookings = read_booking_records()
+    _, bookings = read_booking_records()
 
     booking = next(
         (
@@ -436,88 +575,24 @@ async def owner_decision(
 
     if actual_status != "Approved":
 
-        await query.edit_message_text(str(result))
+        await query.edit_message_text(result_text)
 
         return
 
     # ======================================
-    # APPROVED BOOKING: GOOGLE SHEETS
+    # APPROVED BOOKING: GOOGLE SHEETS & GMAIL
     # ======================================
 
-    sheet_message = ""
-
-    try:
-
-        sheet_result = sync_booking_to_sheet(booking)
-
-        sheet_message = (
-            "\nGoogle Sheets: Successfully synchronized."
-        )
-
-        logger.info(sheet_result)
-
-    except Exception:
-
-        logger.exception("Google Sheets synchronization failed")
-
-        sheet_message = (
-            "\nGoogle Sheets: Synchronization failed. "
-            "Check the configuration."
-        )
-
-    # ======================================
-    # APPROVED BOOKING: GMAIL
-    # ======================================
-
-    email_message = ""
-
-    if booking.get("confirmation_email_sent") == "Yes":
-
-        email_message = (
-            "\nGmail: Confirmation email was already sent."
-        )
-
-    else:
-
-        try:
-
-            email_sent = send_booking_confirmation_email(booking)
-
-            if email_sent:
-
-                # Mark email as sent in the existing CSV
-                booking["confirmation_email_sent"] = "Yes"
-
-                write_booking_records(fieldnames, bookings)
-
-                email_message = (
-                    "\nGmail: Customer confirmation email sent."
-                )
-
-            else:
-
-                email_message = (
-                    "\nGmail: Email was not sent. "
-                    "Check the customer email."
-                )
-
-        except Exception:
-
-            logger.exception("Confirmation email failed")
-
-            email_message = (
-                "\nGmail: Email sending failed. "
-                "Check Gmail configuration."
-            )
+    integration_summary = process_approved_booking(booking_id)
 
     # ======================================
     # OWNER FINAL MESSAGE
     # ======================================
 
     await query.edit_message_text(
-        f"Booking {booking_id} approved successfully.\n"
-        f"{sheet_message}\n"
-        f"{email_message}"
+        f"Booking {booking_id} approved successfully.\n\n"
+        f"{integration_summary['sheet_message']}\n"
+        f"{integration_summary['email_message']}"
     )
 
 
@@ -538,6 +613,68 @@ async def cancel(
     )
 
     return ConversationHandler.END
+
+
+# ==========================================
+# AI ASSISTANT CHAT HANDLER
+# ==========================================
+
+async def handle_chat(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+
+    if not update.message or not update.message.text:
+        return
+
+    user_input = update.message.text.strip()
+    if not user_input:
+        return
+
+    role = (
+        "Owner"
+        if update.effective_user and update.effective_user.id == OWNER_CHAT_ID
+        else "Customer"
+    )
+
+    history = context.user_data.setdefault("chat_history", [])
+    history.append({"role": "user", "content": user_input})
+
+    conversation_context = "\n\n".join(
+        f"{role if item['role'] == 'user' else 'Assistant'}: {item['content']}"
+        for item in history[-20:]
+    )
+
+    prompt_with_context = (
+        "Continue this conversation. Use the previous messages as context. "
+        "Do not ask again for information already provided. "
+        "For a booking, only save it after the customer clearly confirms. "
+        "When confirmed, use the booking-saving tool and report success only "
+        "if the tool confirms that it was saved.\n\n"
+        "CONVERSATION:\n"
+        f"{conversation_context}\n\n"
+        f"LATEST MESSAGE FROM {role.upper()}: {user_input}"
+    )
+
+    await update.message.chat.send_action("typing")
+
+    try:
+        response = await asyncio.to_thread(
+            get_supervisor_response,
+            prompt_with_context
+        )
+        if not isinstance(response, str):
+            response = str(response)
+    except Exception:
+        logger.exception("Error generating Telegram AI response")
+        response = "Sorry, something went wrong while processing your request."
+
+    history.append({"role": "assistant", "content": response})
+    context.user_data["chat_history"] = history[-20:]
+
+    # Telegram limits a single message to 4096 characters.
+    for i in range(0, len(response), 4000):
+        await update.message.reply_text(response[i:i + 4000])
 
 
 # ==========================================
@@ -608,6 +745,22 @@ def main():
     )
 
     application.add_handler(
+        CommandHandler("help", help_command)
+    )
+
+    application.add_handler(
+        CommandHandler("packages", list_packages)
+    )
+
+    application.add_handler(
+        CommandHandler("destinations", list_destinations)
+    )
+
+    application.add_handler(
+        CommandHandler("pending", list_pending_owner)
+    )
+
+    application.add_handler(
         booking_conversation
     )
 
@@ -615,6 +768,13 @@ def main():
         CallbackQueryHandler(
             owner_decision,
             pattern=r"^(approve|reject):"
+        )
+    )
+
+    application.add_handler(
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND,
+            handle_chat
         )
     )
 

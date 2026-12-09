@@ -3,6 +3,7 @@ import os
 import smtplib
 import logging
 
+from pathlib import Path
 from email.message import EmailMessage
 from dotenv import load_dotenv
 
@@ -32,13 +33,28 @@ SHEET_HEADERS = [
 ]
 
 
+def resolve_credentials_path():
+    """Resolve Google credentials path relative to the project if needed."""
+
+    if os.path.exists(GOOGLE_CREDENTIALS):
+        return GOOGLE_CREDENTIALS
+
+    project_relative = Path(__file__).resolve().parent / GOOGLE_CREDENTIALS
+    if project_relative.exists():
+        return str(project_relative)
+
+    return GOOGLE_CREDENTIALS
+
+
 def get_worksheet():
     """Connect to the separate Travel Google Sheet."""
 
     if not SHEET_ID:
         raise ValueError("Travel Google Sheet ID is missing.")
 
-    if not os.path.exists(GOOGLE_CREDENTIALS):
+    creds_path = resolve_credentials_path()
+
+    if not os.path.exists(creds_path):
         raise FileNotFoundError(
             "Travel Google credentials file not found."
         )
@@ -51,7 +67,7 @@ def get_worksheet():
     ]
 
     credentials = Credentials.from_service_account_file(
-        GOOGLE_CREDENTIALS,
+        creds_path,
         scopes=scopes
     )
 
@@ -60,8 +76,11 @@ def get_worksheet():
 
     worksheet = spreadsheet.sheet1
 
-    if not worksheet.get_all_values():
+    all_values = worksheet.get_all_values()
+    if not all_values:
         worksheet.append_row(SHEET_HEADERS)
+    elif not all_values[0] or all_values[0][0].strip().lower() != "booking id":
+        worksheet.insert_row(SHEET_HEADERS, 1)
 
     return worksheet
 
@@ -156,3 +175,74 @@ AI Travel Business Consultant Agent
         server.send_message(message)
 
     return True
+
+
+def process_approved_booking(booking_id: str) -> dict:
+    """Sync an approved booking to Google Sheets and send confirmation email."""
+
+    from tools import read_booking_records, write_booking_records
+
+    fieldnames, bookings = read_booking_records()
+
+    booking = next(
+        (
+            item for item in bookings
+            if item.get("booking_id", "").strip().lower()
+            == booking_id.strip().lower()
+        ),
+        None
+    )
+
+    if booking is None:
+        return {
+            "found": False,
+            "sheet_ok": False,
+            "sheet_message": "Booking record not found.",
+            "email_ok": False,
+            "email_message": "Booking record not found."
+        }
+
+    # 1. Google Sheets sync
+    sheet_ok = False
+    try:
+        sheet_result = sync_booking_to_sheet(booking)
+        sheet_ok = True
+        sheet_message = "Google Sheets: Successfully synchronized."
+        logger.info(sheet_result)
+    except Exception as exc:
+        logger.exception("Google Sheets synchronization failed")
+        sheet_message = (
+            f"Google Sheets: Synchronization failed ({exc})."
+        )
+
+    # 2. Gmail confirmation
+    email_ok = False
+    if booking.get("confirmation_email_sent") == "Yes":
+        email_ok = True
+        email_message = "Gmail: Confirmation email was already sent."
+    else:
+        try:
+            email_sent = send_booking_confirmation_email(booking)
+            if email_sent:
+                booking["confirmation_email_sent"] = "Yes"
+                write_booking_records(fieldnames, bookings)
+                email_ok = True
+                email_message = "Gmail: Customer confirmation email sent."
+            else:
+                email_message = (
+                    "Gmail: Email was not sent. Check the customer email."
+                )
+        except Exception:
+            logger.exception("Confirmation email failed")
+            email_message = (
+                "Gmail: Email sending failed. Check Gmail configuration."
+            )
+
+    return {
+        "found": True,
+        "booking": booking,
+        "sheet_ok": sheet_ok,
+        "sheet_message": sheet_message,
+        "email_ok": email_ok,
+        "email_message": email_message
+    }
